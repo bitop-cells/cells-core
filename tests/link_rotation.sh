@@ -36,3 +36,6 @@ EOF
 CELLS_LINK_FIXTURE="$fixture" cargo test --locked --all-features --test link_rotation -- \
   --ignored --exact worker_key_rotation_across_fresh_handshakes | tee "$fixture/result"
 grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/result"
+CELLS_LINK_FIXTURE="$fixture" cargo test --locked --all-features --test services -- \
+  --ignored --exact loopback::dns_and_get_with_reauthorization_at_destination | tee "$fixture/service"
+grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture/service"

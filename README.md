@@ -26,3 +26,17 @@ The offline fixture includes a container-only host to exercise refusal of
 weaker isolation. It does not imply a working container runtime. The first
 live provider will use microVMs. See the [compute contract](https://github.com/bitop-cells/cells-docs/blob/main/COMPUTE.md)
 for the distinction between guest sizes, host reservations and actual usage.
+
+## Private service policy
+
+The [service module](src/service.rs) checks a directed grant for one HTTP
+port and one pair of private Cells. The caller supplies trusted, current
+observations of both assignments. DNS returns only the source gateway,
+with zero cache lifetime. Use `denied_dns` when no grant exists.
+
+Read one bounded request through the end of the headers. Only a named
+`GET /` can produce a fetch. Match the authenticated peer and compare the
+entire opaque action with a fresh local decision at the destination. Check
+again before returning a response. Neither DNS nor a previous decision
+authorizes a later request. The loopback suite exercises denial, revocation
+and pin mismatches. No listeners start when a caller imports this module.
