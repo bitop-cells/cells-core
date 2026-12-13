@@ -1,5 +1,6 @@
 //! Pure placement logic. A plan grants no authority and reserves no resources.
 
+pub mod compute;
 mod lease;
 pub use lease::{Cell, State};
 
