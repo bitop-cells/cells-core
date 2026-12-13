@@ -32,10 +32,11 @@ fn other(e: impl ToString) -> io::Error {
     io::Error::other(e.to_string())
 }
 fn ca(dir: &Path) -> io::Result<RootCertStore> {
+    trust_store(&fs::read(dir.join("ca.der"))?)
+}
+fn trust_store(der: &[u8]) -> io::Result<RootCertStore> {
     let mut roots = RootCertStore::empty();
-    roots
-        .add(CertificateDer::from(fs::read(dir.join("ca.der"))?))
-        .map_err(other)?;
+    roots.add(CertificateDer::from(der)).map_err(other)?;
     Ok(roots)
 }
 /// Operator-installed public leaf schedules. No issuer secret on either endpoint.
@@ -73,22 +74,37 @@ fn active(entries: &[(u64, Vec<u8>)], now: u64) -> Option<&[u8]> {
         .map(|(_, der)| der.as_slice())
 }
 pub fn pinned(dir: &Path, name: &str, initial: &[u8], cert: &[u8]) -> io::Result<bool> {
-    let data = schedule(dir)?;
-    let Some(entries) = data.get(name) else {
-        return Ok(cert == initial);
-    };
-    let now = epoch()?;
-    let index = entries.partition_point(|(at, _)| *at <= now);
-    if index == 0 {
-        return Ok(cert == initial);
+    Ok(PinSet::load(dir)?.matches(name, initial, cert))
+}
+
+/// Snapshot the public calendar once per handshake, even for a large roster.
+pub struct PinSet {
+    data: Schedule,
+    now: u64,
+}
+impl PinSet {
+    pub fn load(dir: &Path) -> io::Result<Self> {
+        Ok(Self {
+            data: schedule(dir)?,
+            now: epoch()?,
+        })
     }
-    let (at, current) = &entries[index - 1];
-    let previous = if index == 1 {
-        initial
-    } else {
-        &entries[index - 2].1
-    };
-    Ok(cert == current || (now - at < 3600 && cert == previous))
+    pub fn matches(&self, name: &str, initial: &[u8], cert: &[u8]) -> bool {
+        let Some(entries) = self.data.get(name) else {
+            return cert == initial;
+        };
+        let index = entries.partition_point(|(at, _)| *at <= self.now);
+        if index == 0 {
+            return cert == initial;
+        }
+        let (at, current) = &entries[index - 1];
+        let previous = if index == 1 {
+            initial
+        } else {
+            &entries[index - 2].1
+        };
+        cert == current || (self.now - at < 3600 && cert == previous)
+    }
 }
 fn leaf(dir: &Path) -> io::Result<Vec<CertificateDer<'static>>> {
     let now = epoch()?;
@@ -153,19 +169,58 @@ pub fn connect(dir: &Path) -> io::Result<Client> {
     configure(&sock, 110)?;
     Ok(StreamOwned::new(conn, sock))
 }
-pub fn server(dir: &Path) -> io::Result<ListenerConfig> {
-    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(ca(dir)?), provider())
+#[derive(PartialEq)]
+struct ServerIdentity {
+    ca: Vec<u8>,
+    leaf: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+}
+impl ServerIdentity {
+    fn load(dir: &Path) -> io::Result<Self> {
+        Ok(Self {
+            ca: fs::read(dir.join("ca.der"))?,
+            leaf: leaf(dir)?,
+            key: key(dir)?,
+        })
+    }
+    fn config(&self, protocol: &[u8]) -> io::Result<ListenerConfig> {
+        let verifier = WebPkiClientVerifier::builder_with_provider(
+            Arc::new(trust_store(&self.ca)?),
+            provider(),
+        )
         .build()
         .map_err(other)?;
-    let mut config = ServerConfig::builder_with_provider(provider())
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(other)?
-        .with_client_cert_verifier(verifier)
-        .with_single_cert(leaf(dir)?, key(dir)?)
-        .map_err(other)?;
-    config.alpn_protocols = vec![PROTOCOL.into()];
-    config.send_tls13_tickets = 0;
-    Ok(Arc::new(config))
+        let mut config = ServerConfig::builder_with_provider(provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(other)?
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(self.leaf.clone(), self.key.clone_key())
+            .map_err(other)?;
+        config.alpn_protocols = vec![protocol.into()];
+        config.send_tls13_tickets = 0;
+        Ok(Arc::new(config))
+    }
+}
+
+/// Cache the HTTPS verifier and parsed signing identity only while every input
+/// matches. Check the activation calendar and key on each new connection.
+#[derive(Default)]
+pub struct HttpsListener(Option<(ServerIdentity, ListenerConfig)>);
+impl HttpsListener {
+    pub fn config(&mut self, dir: &Path) -> io::Result<ListenerConfig> {
+        let identity = ServerIdentity::load(dir)?;
+        if let Some((previous, config)) = &self.0
+            && previous == &identity
+        {
+            return Ok(config.clone());
+        }
+        let config = identity.config(b"http/1.1")?;
+        self.0 = Some((identity, config.clone()));
+        Ok(config)
+    }
+}
+pub fn server(dir: &Path) -> io::Result<ListenerConfig> {
+    ServerIdentity::load(dir)?.config(PROTOCOL)
 }
 pub fn accept(config: ListenerConfig, mut socket: TcpStream) -> io::Result<(Server, Vec<u8>)> {
     configure(&socket, 6)?;
@@ -203,6 +258,21 @@ pub fn read<T: DeserializeOwned>(stream: &mut impl Read, max: usize) -> io::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pin_snapshot_uses_only_the_active_leaf_and_bounded_predecessor() {
+        let mut pins = PinSet {
+            data: Schedule::from([("alice".into(), vec![(100, vec![1]), (4000, vec![2])])]),
+            now: 99,
+        };
+        assert!(pins.matches("alice", &[0], &[0]));
+        assert!(!pins.matches("alice", &[0], &[1]));
+        pins.now = 4000;
+        assert!(pins.matches("alice", &[0], &[2]));
+        assert!(pins.matches("alice", &[0], &[1]));
+        assert!(!pins.matches("alice", &[0], &[0]));
+        pins.now += 3600;
+        assert!(!pins.matches("alice", &[0], &[1]));
+    }
     #[test]
     fn rotation_activates_only_when_due() {
         let entries = vec![(10, vec![1]), (20, vec![2])];
