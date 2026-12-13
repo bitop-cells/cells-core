@@ -4,6 +4,13 @@ Pure Rust domain logic for Bitop Cells. This library has no host, networking
 or storage side effects. Run `cargo test --locked` to exercise the planner
 against the example fixtures.
 
+Run `./check` for the full suite, including `./tests/link_rotation.sh`. This
+fixture uses the OpenSSL command line to generate a temporary CA and distinct
+worker key pairs. Fresh loopback connections exercise mutual TLS and worker
+pin checks before, during and after the one-hour rotation overlap. The test
+installs the replacement private key explicitly. The public certificate
+schedule alone cannot rotate a signing key.
+
 The planner takes a [Cell request](examples/cell.json) and a separate
 [host inventory](examples/fleet.json). Each host advertises **available**
 capacity after reservations. All resource requests and the lease must be
