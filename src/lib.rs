@@ -1,5 +1,8 @@
 //! Pure placement logic. A plan grants no authority and reserves no resources.
 
+mod lease;
+pub use lease::{Cell, State};
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -10,7 +13,7 @@ pub enum Isolation {
     Microvm,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Resources {
     pub vcpu: u32,
@@ -18,7 +21,7 @@ pub struct Resources {
     pub scratch_gib: u32,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CellSpec {
     pub name: String,
@@ -27,7 +30,7 @@ pub struct CellSpec {
     pub lease_seconds: u32,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Host {
     pub id: String,
@@ -80,6 +83,19 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+pub fn validate_hosts(hosts: &[Host]) -> Result<(), Invalid> {
+    let mut ids = BTreeSet::new();
+    for host in hosts {
+        if !valid_id(&host.id) {
+            return Err(Invalid::HostId);
+        }
+        if !ids.insert(host.id.as_str()) {
+            return Err(Invalid::DuplicateHostId);
+        }
+    }
+    Ok(())
+}
+
 /// Check every host so agents can distinguish resource pressure from a missing capability.
 pub fn plan<'a>(cell: &'a CellSpec, hosts: &'a [Host]) -> Result<Plan<'a>, Invalid> {
     if !valid_id(&cell.name) {
@@ -93,15 +109,9 @@ pub fn plan<'a>(cell: &'a CellSpec, hosts: &'a [Host]) -> Result<Plan<'a>, Inval
         return Err(Invalid::Resources);
     }
 
-    let mut ids = BTreeSet::new();
+    validate_hosts(hosts)?;
     let mut evaluations = Vec::new();
     for host in hosts {
-        if !valid_id(&host.id) {
-            return Err(Invalid::HostId);
-        }
-        if !ids.insert(host.id.as_str()) {
-            return Err(Invalid::DuplicateHostId);
-        }
         let mut reasons = Vec::new();
         if !host.accepting {
             reasons.push(Reason::NotAccepting);
