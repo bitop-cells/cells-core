@@ -112,8 +112,8 @@ impl Launch {
         if !matches!(self.image.as_str(), "busybox" | "ubuntu:24.04") {
             return Err("unsupported image");
         }
-        if !matches!(self.network.as_str(), "none" | "private") {
-            return Err("expected network none or private");
+        if !matches!(self.network.as_str(), "none" | "private" | "packages") {
+            return Err("expected network none, private or packages");
         }
         Ok(())
     }

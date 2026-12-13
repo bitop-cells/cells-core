@@ -10,7 +10,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs,
     io::{self, Read, Write},
-    net::{SocketAddr, TcpStream},
+    net::{TcpStream, ToSocketAddrs},
     path::Path,
     sync::Arc,
     time::Duration,
@@ -38,8 +38,68 @@ fn ca(dir: &Path) -> io::Result<RootCertStore> {
         .map_err(other)?;
     Ok(roots)
 }
+/// Operator-installed public leaf schedules. No issuer secret on either endpoint.
+/// The TLS library still checks CA, usage, signature and validity on every connection.
+type Schedule = std::collections::BTreeMap<String, Vec<(u64, Vec<u8>)>>;
+fn schedule(dir: &Path) -> io::Result<Schedule> {
+    let path = dir.join("rotation.json");
+    if !path.try_exists()? {
+        return Ok(Default::default());
+    }
+    let data: Schedule = serde_json::from_slice(&fs::read(path)?)?;
+    if data.values().any(|entries| {
+        entries.is_empty()
+            || entries.len() > 16
+            || entries.windows(2).any(|w| w[0].0 >= w[1].0)
+            || entries
+                .iter()
+                .any(|(_, der)| der.is_empty() || der.len() > 4096)
+    }) {
+        return Err(other("invalid certificate schedule"));
+    }
+    Ok(data)
+}
+fn epoch() -> io::Result<u64> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(other)?
+        .as_secs())
+}
+fn active(entries: &[(u64, Vec<u8>)], now: u64) -> Option<&[u8]> {
+    entries
+        .iter()
+        .rev()
+        .find(|(at, _)| *at <= now)
+        .map(|(_, der)| der.as_slice())
+}
+pub fn pinned(dir: &Path, name: &str, initial: &[u8], cert: &[u8]) -> io::Result<bool> {
+    let data = schedule(dir)?;
+    let Some(entries) = data.get(name) else {
+        return Ok(cert == initial);
+    };
+    let now = epoch()?;
+    let index = entries.partition_point(|(at, _)| *at <= now);
+    if index == 0 {
+        return Ok(cert == initial);
+    }
+    let (at, current) = &entries[index - 1];
+    let previous = if index == 1 {
+        initial
+    } else {
+        &entries[index - 2].1
+    };
+    Ok(cert == current || (now - at < 3600 && cert == previous))
+}
 fn leaf(dir: &Path) -> io::Result<Vec<CertificateDer<'static>>> {
-    Ok(vec![CertificateDer::from(fs::read(dir.join("cert.der"))?)])
+    let now = epoch()?;
+    let selected = schedule(dir)?
+        .get("cert")
+        .and_then(|v| active(v, now))
+        .map(Vec::from);
+    Ok(vec![CertificateDer::from(match selected {
+        Some(v) => v,
+        None => fs::read(dir.join("cert.der"))?,
+    })])
 }
 fn key(dir: &Path) -> io::Result<PrivateKeyDer<'static>> {
     Ok(PrivatePkcs8KeyDer::from(fs::read(dir.join("key.der"))?).into())
@@ -59,10 +119,8 @@ fn verify(c: &rustls::CommonState) -> io::Result<()> {
     Ok(())
 }
 pub fn connect(dir: &Path) -> io::Result<Client> {
-    let addr: SocketAddr = fs::read_to_string(dir.join("endpoint"))?
-        .trim()
-        .parse()
-        .map_err(other)?;
+    let endpoint = fs::read_to_string(dir.join("endpoint"))?;
+    let addresses = endpoint.trim().to_socket_addrs()?.take(4);
     let mut config = ClientConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(other)?
@@ -73,16 +131,23 @@ pub fn connect(dir: &Path) -> io::Result<Client> {
     config.resumption = rustls::client::Resumption::disabled();
     let name = ServerName::try_from("controller.cells.internal").map_err(other)?;
     let mut conn = ClientConnection::new(Arc::new(config), name).map_err(other)?;
-    let mut sock = TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
+    let mut sock = addresses
+        .filter_map(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(5)).ok())
+        .next()
+        .ok_or_else(|| other("endpoint unavailable"))?;
     configure(&sock, 8)?;
     conn.complete_io(&mut sock)?;
     verify(&conn)?;
-    if conn
+    let peer = conn
         .peer_certificates()
         .and_then(|c| c.first())
-        .map(|c| c.as_ref())
-        != Some(fs::read(dir.join("server.der"))?.as_slice())
-    {
+        .ok_or_else(|| other("missing server certificate"))?;
+    if !pinned(
+        dir,
+        "server",
+        &fs::read(dir.join("server.der"))?,
+        peer.as_ref(),
+    )? {
         return Err(other("unrecognized controller certificate"));
     }
     configure(&sock, 110)?;
@@ -138,6 +203,13 @@ pub fn read<T: DeserializeOwned>(stream: &mut impl Read, max: usize) -> io::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rotation_activates_only_when_due() {
+        let entries = vec![(10, vec![1]), (20, vec![2])];
+        assert_eq!(active(&entries, 9), None);
+        assert_eq!(active(&entries, 10), Some(&[1][..]));
+        assert_eq!(active(&entries, 20), Some(&[2][..]));
+    }
     #[test]
     fn no_classical_fallback() {
         let p = provider();
