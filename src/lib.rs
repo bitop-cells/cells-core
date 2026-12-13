@@ -2,6 +2,8 @@
 
 pub mod compute;
 mod lease;
+#[cfg(feature = "link")]
+pub mod link;
 pub use lease::{Cell, State};
 
 use serde::{Deserialize, Serialize};
