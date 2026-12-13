@@ -106,6 +106,17 @@ impl PinSet {
         cert == current || (self.now - at < 3600 && cert == previous)
     }
 }
+#[cfg(feature = "api-client")]
+pub(crate) fn scheduled_client_leaf(dir: &Path) -> io::Result<Vec<u8>> {
+    let now = epoch()?;
+    let calendar = schedule(dir)?;
+    let entries = calendar
+        .get("cert")
+        .ok_or_else(|| other("missing client schedule"))?;
+    active(entries, now)
+        .map(|v| Ok(v.to_vec()))
+        .unwrap_or_else(|| fs::read(dir.join("cert.der")))
+}
 fn leaf(dir: &Path) -> io::Result<Vec<CertificateDer<'static>>> {
     let now = epoch()?;
     let selected = schedule(dir)?

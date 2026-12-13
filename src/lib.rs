@@ -1,9 +1,12 @@
 //! Pure placement logic. A plan grants no authority and reserves no resources.
 
+#[cfg(feature = "api-client")]
+pub mod api_client;
 pub mod compute;
 mod lease;
 #[cfg(feature = "link")]
 pub mod link;
+pub mod preview;
 pub use lease::{Cell, State};
 
 use serde::{Deserialize, Serialize};
