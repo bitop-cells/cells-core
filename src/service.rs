@@ -124,12 +124,7 @@ impl<'a> Grant<'a> {
         listener: u16,
         request: &[u8],
     ) -> Option<Fetch<'a>> {
-        if listener != self.port
-            || !authority(request)?.eq_ignore_ascii_case(&format!(
-                "{}.svc.cells.internal:{}",
-                self.service, self.port
-            ))
-        {
+        if !matches_root(self.service, self.port, listener, request) {
             return None;
         }
         self.permitted(src, dst, now)
@@ -144,8 +139,25 @@ impl<'a> Grant<'a> {
         packet: &[u8],
     ) -> Option<Vec<u8>> {
         let visible = self.active(src, dst, now).then_some(self.service);
-        dns::reply(packet, visible)
+        dns_for(packet, visible)
     }
+}
+
+/// Syntax only. Supply the name visible to this authenticated source
+/// after checking current policy, or None to answer without revealing it.
+pub fn dns_for(packet: &[u8], visible: Option<&str>) -> Option<Vec<u8>> {
+    dns::reply(packet, visible.filter(|s| label(s)))
+}
+
+/// Parse the same bounded root request across service policies. This
+/// checks framing and authority only and never creates a fetch permit.
+pub fn matches_root(name: &str, port: u16, listener: u16, request: &[u8]) -> bool {
+    port >= 1024
+        && port == listener
+        && label(name)
+        && authority(request).is_some_and(|host| {
+            host.eq_ignore_ascii_case(&format!("{name}.svc.cells.internal:{port}"))
+        })
 }
 
 /// Strict request subset for the private GET relay. The caller reads at most

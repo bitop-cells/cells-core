@@ -353,3 +353,34 @@ fn no_grant_uses_the_same_negative_response() {
         .is_some()
     );
 }
+
+#[test]
+fn named_route_parsers_do_not_relax_single_plan_authority() {
+    use cells_core::service::{dns_for, matches_root};
+    assert!(matches_root("build", 8080, 8080, HTTP));
+    assert!(!matches_root("build", 8080, 3000, HTTP));
+    assert!(!matches_root(
+        "build",
+        80,
+        80,
+        b"GET / HTTP/1.1\r\nHost: build.svc.cells.internal:80\r\n\r\n"
+    ));
+    assert_eq!(dns_for(DNS, Some("build")).unwrap()[7], 1);
+    for name in ["build.", "Build", "other", ""] {
+        assert_eq!(dns_for(DNS, Some(name)), dns_for(DNS, None));
+        assert!(!matches_root(name, 8080, 8080, HTTP));
+    }
+    let dst = Attachment {
+        plan_sha256: &"b".repeat(64),
+        ..DST
+    };
+    denied(
+        Grant {
+            destination: dst,
+            ..ALLOW
+        },
+        running(SRC),
+        running(dst),
+        100,
+    );
+}
