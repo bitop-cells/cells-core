@@ -252,17 +252,45 @@ pub fn server(dir: &Path) -> io::Result<ListenerConfig> {
 pub fn data_server(dir: &Path) -> io::Result<ListenerConfig> {
     server_with(dir, DATA_PROTOCOL)
 }
+/// A worker gateway may opt into the data protocol on the existing
+/// port. Operator, HTTPS and ordinary link listeners stay single-purpose.
+pub fn gateway_server(dir: &Path) -> io::Result<ListenerConfig> {
+    let mut cfg = server(dir)?;
+    Arc::get_mut(&mut cfg)
+        .ok_or_else(|| other("shared listener config"))?
+        .alpn_protocols
+        .push(DATA_PROTOCOL.into());
+    Ok(cfg)
+}
+pub fn gateway_accept(config: ListenerConfig, socket: TcpStream) -> io::Result<(Server, Vec<u8>)> {
+    if !matches!(config.alpn_protocols.as_slice(), [a,b] if a==PROTOCOL && b==DATA_PROTOCOL) {
+        return Err(other("unexpected gateway protocols"));
+    }
+    handshake(config, socket, None)
+}
 fn accept_with(
     config: ListenerConfig,
-    mut socket: TcpStream,
+    socket: TcpStream,
     protocol: &[u8],
 ) -> io::Result<(Server, Vec<u8>)> {
     if !has_only_protocol(&config.alpn_protocols, protocol) {
         return Err(other("unexpected listener protocol"));
     }
+    handshake(config, socket, Some(protocol))
+}
+fn handshake(
+    config: ListenerConfig,
+    mut socket: TcpStream,
+    expected: Option<&[u8]>,
+) -> io::Result<(Server, Vec<u8>)> {
     configure(&socket, 6)?;
     let mut conn = ServerConnection::new(config).map_err(other)?;
     conn.complete_io(&mut socket)?;
+    let protocol = match expected {
+        Some(only) => only,
+        None if conn.alpn_protocol() == Some(DATA_PROTOCOL) => DATA_PROTOCOL,
+        None => PROTOCOL,
+    };
     verify(&conn, protocol)?;
     let peer = conn
         .peer_certificates()
