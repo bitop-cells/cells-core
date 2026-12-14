@@ -112,8 +112,11 @@ impl Launch {
         if !matches!(self.image.as_str(), "busybox" | "ubuntu:24.04") {
             return Err("unsupported image");
         }
-        if !matches!(self.network.as_str(), "none" | "private" | "packages") {
-            return Err("expected network none, private or packages");
+        match self.network.as_str() {
+            "none" | "private" | "packages" => (),
+            "internet" if self.image == "ubuntu:24.04" => (),
+            "internet" => return Err("internet requires Ubuntu"),
+            _ => return Err("expected network none, private, packages or internet"),
         }
         Ok(())
     }
@@ -144,6 +147,18 @@ mod tests {
             }
         );
         assert_eq!(s.image, "ubuntu:24.04");
+    }
+    #[test]
+    fn internet_requires_explicit_ubuntu_launch() {
+        let parse = |args: &[&str]| Launch::parse("dev", args);
+        assert_eq!(parse(&["--image", "ubuntu"]).unwrap().network, "none");
+        for image in ["ubuntu", "ubuntu:24.04"] {
+            let request = parse(&["--network", "internet", "--image", image]).unwrap();
+            assert_eq!(request.network, "internet");
+        }
+        assert!(parse(&["--network", "internet"]).is_err());
+        assert!(parse(&["--image", "busybox", "--network", "internet"]).is_err());
+        assert!(parse(&["--image", "ubuntu", "--network", "Internet"]).is_err());
     }
     #[test]
     fn rejects_invalid_inputs() {
