@@ -174,3 +174,101 @@ fn malformed_policies_have_no_routes() {
     });
     assert!(!p.valid());
 }
+
+#[test]
+fn connection_actions_have_one_unambiguous_wire_shape() {
+    use cells_core::project::network::{
+        ConnectionAction::{Open, Withdraw},
+        ConnectionRequest,
+    };
+    // The API guide and the MCP example use this same wire fixture.
+    let body = include_str!("../examples/project-connection.json").trim();
+    let mut c: ConnectionRequest = serde_json::from_str(body).unwrap();
+    assert_eq!(serde_json::to_string(&c).unwrap(), body);
+    for invalid in [r#""owner":"alice""#, r#""seconds":0"#, r#""host":"worker""#] {
+        let bad = format!("{{{invalid},{}", &body[1..]);
+        assert!(serde_json::from_str::<ConnectionRequest>(&bad).is_err());
+    }
+    for seconds in [0, 1, 4, 5, 6, 299, 300, 301, u64::MAX] {
+        c.seconds = seconds;
+        for count in [0, 1, 2, 32, 33] {
+            c.rules = (0..count)
+                .map(|i| Rule {
+                    from: "api".into(),
+                    to: "db".into(),
+                    port: 5432 + i,
+                })
+                .collect();
+            let expected = match (seconds, count) {
+                (0, 0) => Some(Withdraw),
+                (5..=300, 1..=32) => Some(Open),
+                _ => None,
+            };
+            assert_eq!(c.action(), expected, "seconds={seconds} count={count}");
+        }
+    }
+}
+
+#[test]
+fn every_three_member_graph_agrees_on_dns_routes_and_access() {
+    // Independent model: six possible directed edges, one port per edge.
+    let edges = [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)];
+    let names = ["web", "api", "db"];
+    let mut p = sample();
+    for mask in 0..64 {
+        p.rules = edges
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| mask & (1 << k) != 0)
+            .map(|(k, &(a, b))| Rule {
+                from: names[a].into(),
+                to: names[b].into(),
+                port: 6000 + k as u16,
+            })
+            .collect();
+        assert_eq!(p.valid(), mask != 0);
+        // Order must not encode the identity of a member.
+        p.endpoints.rotate_left(1);
+        p.project.members.reverse();
+        let endpoint = |i: usize| {
+            p.endpoints
+                .iter()
+                .find(|e| e.cell_id == format!("c-{:032x}", i + 1))
+                .unwrap()
+        };
+        for now in [99, 100, 399, 400] {
+            for src in 0..3 {
+                let routes = p.routes(now, endpoint(src));
+                let mut expected_count = 0;
+                for (dst, name) in names.iter().enumerate() {
+                    let edge = edges.iter().position(|pair| *pair == (src, dst));
+                    let allowed =
+                        (100..400).contains(&now) && edge.is_some_and(|k| mask & (1 << k) != 0);
+                    let port = 6000 + edge.unwrap_or(6) as u16;
+                    let fqdn = format!("{name}.store.cells.internal");
+                    let addr = p.resolve(now, endpoint(src), &fqdn);
+                    let trace = (mask, now, src, dst);
+                    assert_eq!(addr.is_some(), allowed, "dns {trace:?}");
+                    assert_eq!(
+                        p.permits(now, endpoint(src), endpoint(dst), port),
+                        allowed,
+                        "access {trace:?}"
+                    );
+                    assert!(
+                        !p.permits(now, endpoint(src), endpoint(dst), port + 1),
+                        "other port {trace:?}"
+                    );
+                    if let Some(ip) = addr {
+                        expected_count += 1;
+                        assert!(
+                            routes
+                                .contains(&(std::net::SocketAddrV4::new(ip, port), endpoint(dst))),
+                            "route {trace:?}"
+                        );
+                    }
+                }
+                assert_eq!(routes.len(), expected_count);
+            }
+        }
+    }
+}

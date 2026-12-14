@@ -8,6 +8,46 @@ use std::{collections::BTreeSet, net::Ipv4Addr};
 
 pub const MAX_RULES: usize = 32;
 pub const MAX_SECONDS: u64 = 300;
+pub const MIN_SECONDS: u64 = 5;
+
+/// Guest and host must both reserve the package proxy's port.
+pub const fn project_port(port: u16) -> bool {
+    port >= 1024 && port != 3128
+}
+
+/// The compute API carries the action in the duration and rule list. Decode
+/// them together before authorizing a withdrawal on an unapproved runner.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionRequest {
+    pub name: String,
+    pub revision: u64,
+    pub seconds: u64,
+    pub rules: Vec<Rule>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectionAction {
+    Open,
+    Withdraw,
+}
+
+impl ConnectionRequest {
+    /// Check the wire contract. Opening also requires current membership
+    /// (valid_rules) and live endpoint checks at the controller and worker.
+    pub fn action(&self) -> Option<ConnectionAction> {
+        if !super::label(&self.name) || !(1..=super::MAX_REVISION).contains(&self.revision) {
+            return None;
+        }
+        match self.seconds {
+            0 if self.rules.is_empty() => Some(ConnectionAction::Withdraw),
+            MIN_SECONDS..=MAX_SECONDS if rules_well_formed(&self.rules) => {
+                Some(ConnectionAction::Open)
+            }
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, Ord, PartialOrd)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -46,20 +86,28 @@ fn address(id: &str) -> Option<Ipv4Addr> {
     Some(Ipv4Addr::from(0x7f40_0000 | (bits & 0x003f_ffff)))
 }
 
-pub fn valid_rules(project: &Project, rules: &[Rule]) -> bool {
-    if !project.valid() || rules.is_empty() || rules.len() > MAX_RULES {
+fn rules_well_formed(rules: &[Rule]) -> bool {
+    if rules.is_empty() || rules.len() > MAX_RULES {
         return false;
     }
-    let names: BTreeSet<_> = project.members.iter().map(|m| &m.name).collect();
     let mut unique = BTreeSet::new();
     rules.iter().all(|r| {
         r.from != r.to
-            && names.contains(&r.from)
-            && names.contains(&r.to)
-            && r.port >= 1024
-            && r.port != 3128
+            && super::label(&r.from)
+            && super::label(&r.to)
+            && project_port(r.port)
             && unique.insert(r)
     })
+}
+
+pub fn valid_rules(project: &Project, rules: &[Rule]) -> bool {
+    if !project.valid() || !rules_well_formed(rules) {
+        return false;
+    }
+    let names: BTreeSet<_> = project.members.iter().map(|m| &m.name).collect();
+    rules
+        .iter()
+        .all(|r| names.contains(&r.from) && names.contains(&r.to))
 }
 
 impl Policy {
