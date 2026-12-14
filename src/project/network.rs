@@ -179,7 +179,26 @@ impl Policy {
     }
 
     pub fn dns(&self, now: u64, source: &Endpoint, packet: &[u8]) -> Option<Vec<u8>> {
-        crate::service::dns::answer(packet, |name| self.resolve(now, source, name))
+        self.dns_for_routes(now, source, packet, |_| true)
+    }
+
+    /// Apply the same transport constraint to DNS as to listener discovery.
+    /// A relay may expose only a subset of the policy's allowed routes.
+    pub fn dns_for_routes(
+        &self,
+        now: u64,
+        source: &Endpoint,
+        packet: &[u8],
+        reachable: impl Fn(&Endpoint) -> bool,
+    ) -> Option<Vec<u8>> {
+        crate::service::dns::answer(packet, |name| {
+            let ip = self.resolve(now, source, name)?;
+            // valid() guarantees one endpoint per virtual address.
+            self.endpoints
+                .iter()
+                .any(|e| address(&e.cell_id) == Some(ip) && reachable(e))
+                .then_some(ip)
+        })
     }
 }
 

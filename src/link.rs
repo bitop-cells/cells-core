@@ -20,7 +20,8 @@ pub type Client = StreamOwned<ClientConnection, TcpStream>;
 pub type Server = StreamOwned<ServerConnection, TcpStream>;
 pub type ListenerConfig = Arc<ServerConfig>;
 pub const MAX_FRAME: usize = 1024 * 1024;
-const PROTOCOL: &[u8] = b"bitop-cells/1";
+pub const PROTOCOL: &[u8] = b"bitop-cells/1";
+pub const DATA_PROTOCOL: &[u8] = b"bitop-cells-data/1";
 const GROUP: rustls::NamedGroup = rustls::NamedGroup::X25519MLKEM768;
 
 fn provider() -> Arc<CryptoProvider> {
@@ -136,35 +137,41 @@ fn configure(sock: &TcpStream, secs: u64) -> io::Result<()> {
     sock.set_write_timeout(Some(Duration::from_secs(8)))?;
     sock.set_read_timeout(Some(Duration::from_secs(secs)))
 }
-fn verify(c: &rustls::CommonState) -> io::Result<()> {
+fn verify(c: &rustls::CommonState, protocol: &[u8]) -> io::Result<()> {
     if c.protocol_version() != Some(rustls::ProtocolVersion::TLSv1_3)
-        || c.alpn_protocol() != Some(PROTOCOL)
+        || c.alpn_protocol() != Some(protocol)
         || c.negotiated_key_exchange_group().map(|g| g.name()) != Some(GROUP)
     {
         return Err(other("unexpected transport negotiation"));
     }
     Ok(())
 }
-pub fn connect(dir: &Path) -> io::Result<Client> {
-    let endpoint = fs::read_to_string(dir.join("endpoint"))?;
-    let addresses = endpoint.trim().to_socket_addrs()?.take(4);
+fn has_only_protocol(alpn_protocols: &[Vec<u8>], protocol: &[u8]) -> bool {
+    matches!(alpn_protocols, [only] if only.as_slice() == protocol)
+}
+fn client_config(dir: &Path, protocol: &[u8]) -> io::Result<Arc<ClientConfig>> {
     let mut config = ClientConfig::builder_with_provider(provider())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(other)?
         .with_root_certificates(ca(dir)?)
         .with_client_auth_cert(leaf(dir)?, key(dir)?)
         .map_err(other)?;
-    config.alpn_protocols = vec![PROTOCOL.into()];
+    config.alpn_protocols = vec![protocol.into()];
     config.resumption = rustls::client::Resumption::disabled();
+    Ok(Arc::new(config))
+}
+fn connect_with(dir: &Path, protocol: &[u8]) -> io::Result<Client> {
+    let endpoint = fs::read_to_string(dir.join("endpoint"))?;
+    let addresses = endpoint.trim().to_socket_addrs()?.take(4);
     let name = ServerName::try_from("controller.cells.internal").map_err(other)?;
-    let mut conn = ClientConnection::new(Arc::new(config), name).map_err(other)?;
+    let mut conn = ClientConnection::new(client_config(dir, protocol)?, name).map_err(other)?;
     let mut sock = addresses
         .filter_map(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(5)).ok())
         .next()
         .ok_or_else(|| other("endpoint unavailable"))?;
     configure(&sock, 8)?;
     conn.complete_io(&mut sock)?;
-    verify(&conn)?;
+    verify(&conn, protocol)?;
     let peer = conn
         .peer_certificates()
         .and_then(|c| c.first())
@@ -179,6 +186,12 @@ pub fn connect(dir: &Path) -> io::Result<Client> {
     }
     configure(&sock, 110)?;
     Ok(StreamOwned::new(conn, sock))
+}
+pub fn connect(dir: &Path) -> io::Result<Client> {
+    connect_with(dir, PROTOCOL)
+}
+pub fn data_connect(dir: &Path) -> io::Result<Client> {
+    connect_with(dir, DATA_PROTOCOL)
 }
 #[derive(PartialEq)]
 struct ServerIdentity {
@@ -230,14 +243,27 @@ impl HttpsListener {
         Ok(config)
     }
 }
-pub fn server(dir: &Path) -> io::Result<ListenerConfig> {
-    ServerIdentity::load(dir)?.config(PROTOCOL)
+fn server_with(dir: &Path, protocol: &[u8]) -> io::Result<ListenerConfig> {
+    ServerIdentity::load(dir)?.config(protocol)
 }
-pub fn accept(config: ListenerConfig, mut socket: TcpStream) -> io::Result<(Server, Vec<u8>)> {
+pub fn server(dir: &Path) -> io::Result<ListenerConfig> {
+    server_with(dir, PROTOCOL)
+}
+pub fn data_server(dir: &Path) -> io::Result<ListenerConfig> {
+    server_with(dir, DATA_PROTOCOL)
+}
+fn accept_with(
+    config: ListenerConfig,
+    mut socket: TcpStream,
+    protocol: &[u8],
+) -> io::Result<(Server, Vec<u8>)> {
+    if !has_only_protocol(&config.alpn_protocols, protocol) {
+        return Err(other("unexpected listener protocol"));
+    }
     configure(&socket, 6)?;
     let mut conn = ServerConnection::new(config).map_err(other)?;
     conn.complete_io(&mut socket)?;
-    verify(&conn)?;
+    verify(&conn, protocol)?;
     let peer = conn
         .peer_certificates()
         .and_then(|c| c.first())
@@ -245,6 +271,12 @@ pub fn accept(config: ListenerConfig, mut socket: TcpStream) -> io::Result<(Serv
         .as_ref()
         .to_vec();
     Ok((StreamOwned::new(conn, socket), peer))
+}
+pub fn accept(config: ListenerConfig, socket: TcpStream) -> io::Result<(Server, Vec<u8>)> {
+    accept_with(config, socket, PROTOCOL)
+}
+pub fn data_accept(config: ListenerConfig, socket: TcpStream) -> io::Result<(Server, Vec<u8>)> {
+    accept_with(config, socket, DATA_PROTOCOL)
 }
 pub fn send<T: Serialize>(stream: &mut impl Write, value: &T) -> io::Result<()> {
     let bytes = serde_json::to_vec(value)?;
@@ -308,5 +340,65 @@ mod tests {
             read::<Vec<String>>(&mut &bytes[..], 100).unwrap(),
             ["hosts"]
         );
+    }
+    #[derive(Debug)]
+    struct NoCert;
+    impl rustls::server::ResolvesServerCert for NoCert {
+        fn resolve(
+            &self,
+            _: rustls::server::ClientHello<'_>,
+        ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+            None
+        }
+    }
+    fn listener_with_alpns(alpns: &[&[u8]]) -> ListenerConfig {
+        let mut config = ServerConfig::builder_with_provider(provider())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(NoCert));
+        config.alpn_protocols = alpns.iter().map(|p| p.to_vec()).collect();
+        Arc::new(config)
+    }
+    #[test]
+    fn control_and_data_protocols_are_separate_and_unmixed() {
+        assert_eq!(PROTOCOL, b"bitop-cells/1");
+        assert_eq!(DATA_PROTOCOL, b"bitop-cells-data/1");
+        assert_ne!(PROTOCOL, DATA_PROTOCOL);
+        assert!(has_only_protocol(&[PROTOCOL.to_vec()], PROTOCOL));
+        assert!(has_only_protocol(&[DATA_PROTOCOL.to_vec()], DATA_PROTOCOL));
+        assert!(!has_only_protocol(&[DATA_PROTOCOL.to_vec()], PROTOCOL));
+        assert!(!has_only_protocol(&[PROTOCOL.to_vec()], DATA_PROTOCOL));
+        assert!(!has_only_protocol(
+            &[PROTOCOL.to_vec(), DATA_PROTOCOL.to_vec()],
+            PROTOCOL
+        ));
+        assert!(!has_only_protocol(
+            &[PROTOCOL.to_vec(), DATA_PROTOCOL.to_vec()],
+            DATA_PROTOCOL
+        ));
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        for bad in [
+            &[DATA_PROTOCOL][..],
+            &[PROTOCOL, DATA_PROTOCOL],
+            &[b"http/1.1"],
+            &[],
+        ] {
+            let sock = TcpStream::connect(addr).unwrap();
+            let err = accept(listener_with_alpns(bad), sock).unwrap_err();
+            assert_eq!(err.to_string(), "unexpected listener protocol");
+        }
+        for bad in [
+            &[PROTOCOL][..],
+            &[PROTOCOL, DATA_PROTOCOL],
+            &[b"http/1.1"],
+            &[],
+        ] {
+            let sock = TcpStream::connect(addr).unwrap();
+            let err = data_accept(listener_with_alpns(bad), sock).unwrap_err();
+            assert_eq!(err.to_string(), "unexpected listener protocol");
+        }
     }
 }
