@@ -3,7 +3,7 @@
 //! A lookup is advisory. Recheck the grant on every request at both ends.
 use crate::{State, compute::label};
 
-mod dns;
+pub(crate) mod dns;
 
 /// Host address inside each private TAP namespace.
 pub const GATEWAY: std::net::Ipv4Addr = std::net::Ipv4Addr::new(192, 0, 2, 1);

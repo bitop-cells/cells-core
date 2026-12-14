@@ -1,4 +1,6 @@
 //! A named grouping of confirmed compute assignments. Membership grants no access.
+pub mod network;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 

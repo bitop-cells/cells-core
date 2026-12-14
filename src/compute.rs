@@ -114,9 +114,10 @@ impl Launch {
         }
         match self.network.as_str() {
             "none" | "private" | "packages" => (),
-            "internet" if self.image == "ubuntu:24.04" => (),
+            "internet" | "project" if self.image == "ubuntu:24.04" => (),
             "internet" => return Err("internet requires Ubuntu"),
-            _ => return Err("expected network none, private, packages or internet"),
+            "project" => return Err("project networking requires Ubuntu"),
+            _ => return Err("expected network none, private, packages, internet or project"),
         }
         Ok(())
     }
@@ -159,6 +160,14 @@ mod tests {
         assert!(parse(&["--network", "internet"]).is_err());
         assert!(parse(&["--image", "busybox", "--network", "internet"]).is_err());
         assert!(parse(&["--image", "ubuntu", "--network", "Internet"]).is_err());
+        assert!(parse(&["--network", "project"]).is_err());
+        assert!(parse(&["--image", "busybox", "--network", "project"]).is_err());
+        assert_eq!(
+            parse(&["--image", "ubuntu", "--network", "project"])
+                .unwrap()
+                .network,
+            "project"
+        );
     }
     #[test]
     fn rejects_invalid_inputs() {

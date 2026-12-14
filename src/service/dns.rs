@@ -1,6 +1,18 @@
 // The source TAP gateway is the only possible answer. Never disclose a
 // worker address or forward a query to a recursive or host resolver.
 pub(super) fn reply(query: &[u8], visible: Option<&str>) -> Option<Vec<u8>> {
+    answer(query, |fqdn| {
+        visible
+            .filter(|service| fqdn.eq_ignore_ascii_case(&format!("{service}.svc.cells.internal")))
+            .map(|_| super::GATEWAY)
+    })
+}
+
+/// Parse one question and return only the address visible at this attachment.
+pub(crate) fn answer(
+    query: &[u8],
+    resolve: impl FnOnce(&str) -> Option<std::net::Ipv4Addr>,
+) -> Option<Vec<u8>> {
     if !(17..=512).contains(&query.len())
         || query[2] & !1 != 0
         || query[3] & !0x20 != 0
@@ -51,23 +63,23 @@ pub(super) fn reply(query: &[u8], visible: Option<&str>) -> Option<Vec<u8>> {
     } else if !extra.is_empty() {
         return None;
     }
-    let known = visible.is_some_and(|service| {
-        labels.len() == 4
-            && labels
-                .iter()
-                .zip([service, "svc", "cells", "internal"])
-                .all(|(a, b)| a.eq_ignore_ascii_case(b.as_bytes()))
-    });
+    // The parser accepts ASCII labels only. Keep the exact four-label boundary.
+    let name = labels.join(&b'.');
+    let address = if labels.len() == 4 {
+        resolve(std::str::from_utf8(&name).ok()?)
+    } else {
+        None
+    };
     let mut out = query[..end].to_vec();
     out[3] = 0; // never assert authenticated DNS data
     out[2] |= 0x84; // authoritative response, preserve recursion desired only
-    if !known {
+    if address.is_none() {
         out[3] = 3; // same NXDOMAIN for hidden and unknown names
     } else if u16::from_be_bytes([hi, lo]) == 1 {
         out[7] = 1;
         // Pointer to question, IN A, TTL zero, four bytes of address.
         out.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4]);
-        out.extend_from_slice(&super::GATEWAY.octets());
+        out.extend_from_slice(&address?.octets());
     }
     if !extra.is_empty() {
         out.extend_from_slice(&[0, 0, 41, 2, 0, 0, 0, 0, 0, 0, 0]);
