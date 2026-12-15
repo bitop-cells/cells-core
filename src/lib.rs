@@ -28,12 +28,16 @@ pub mod member;
 pub mod mesh_storage;
 #[cfg(feature = "net-plane")]
 pub mod net_plane;
+#[cfg(feature = "policy-engine")]
+pub mod policy_engine;
 pub mod preview;
 pub mod project;
 #[cfg(feature = "renewal")]
 pub mod renewal;
 #[cfg(feature = "schedules")]
 pub mod schedule;
+#[cfg(feature = "sdn")]
+pub mod sdn;
 #[cfg(feature = "secrets")]
 pub mod secret;
 pub mod service;
