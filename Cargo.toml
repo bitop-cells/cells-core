@@ -6,11 +6,16 @@ publish = false
 repository = "https://github.com/bitop-cells/cells-core"
 
 [features]
+member = ["dep:aws-lc-rs", "dep:base64", "dep:serde_json", "dep:libc", "dep:zeroize"]
 api-client = ["link", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tokio-rustls"]
 schema = ["dep:schemars"]
 link = ["dep:rustls","dep:serde_json"]
 
 [dependencies]
+libc = { version = "0.2", optional = true }
+zeroize = { version = "1", optional = true }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"], optional = true }
+base64 = { version = "0.22", optional = true }
 schemars = { version = "1", optional = true }
 http-body-util = { version = "0.1", optional = true }
 hyper = { version = "1", features = ["client", "http1"], optional = true }

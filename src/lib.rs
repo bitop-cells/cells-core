@@ -6,6 +6,8 @@ pub mod compute;
 mod lease;
 #[cfg(feature = "link")]
 pub mod link;
+#[cfg(feature = "member")]
+pub mod member;
 pub mod preview;
 pub mod project;
 pub mod service;

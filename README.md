@@ -27,6 +27,17 @@ weaker isolation. It does not imply a working container runtime. The first
 live provider will use microVMs. See the [compute contract](https://github.com/bitop-cells/cells-docs/blob/main/COMPUTE.md)
 for the distinction between guest sizes, host reservations and actual usage.
 
+## Member access contract in the lab
+
+The optional `member` feature defines file and terminal messages for the
+[disposable workspace](https://github.com/bitop-cells/cells-web#verify-browser-access).
+The portal and controller validate the same action, actor, login, request
+ID, expiry and typed result. Only the portal can add the private login
+binding. A separate HMAC authenticates the signed envelope. Each side also
+authenticates the member over TLS. Keep the proof key outside served
+content and do not log messages or results. The standard pilot omits this
+feature.
+
 ## Private service policy
 
 The [service module](src/service.rs) checks a directed grant for one HTTP
