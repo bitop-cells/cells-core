@@ -156,7 +156,7 @@ impl Remote {
 
     /// Preserve duplicate fields and the original length for strict readers.
     /// Only a complete HTTP 200 response is a usable representation.
-    #[cfg(feature = "project-reader")]
+    #[cfg(any(feature = "project-reader", feature = "handoff"))]
     pub async fn get_exact(
         &self,
         req: Request<Full<Bytes>>,
@@ -164,6 +164,23 @@ impl Remote {
         limit: usize,
     ) -> Result<Bytes, StatusCode> {
         if req.method() != hyper::Method::GET || !(1..=1 << 20).contains(&limit) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        match self.exchange(req, seconds, limit).await? {
+            (StatusCode::OK, bytes) => Ok(bytes),
+            _ => Err(StatusCode::BAD_GATEWAY),
+        }
+    }
+
+    /// One POST only. Preserve raw bytes for closed, receipt-bound responses.
+    #[cfg(feature = "handoff")]
+    pub async fn send_exact(
+        &self,
+        req: Request<Full<Bytes>>,
+        seconds: u64,
+        limit: usize,
+    ) -> Result<Bytes, StatusCode> {
+        if req.method() != hyper::Method::POST || !(1..=1 << 20).contains(&limit) {
             return Err(StatusCode::BAD_REQUEST);
         }
         match self.exchange(req, seconds, limit).await? {

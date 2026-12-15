@@ -3,6 +3,8 @@
 #[cfg(feature = "api-client")]
 pub mod api_client;
 pub mod compute;
+#[cfg(feature = "handoff")]
+pub mod handoff;
 mod lease;
 #[cfg(feature = "link")]
 pub mod link;
