@@ -50,6 +50,15 @@ reservations and configured ceiling when it applies the change.
 
 Use an independent proof key for this experiment. Standard builds omit it.
 
+## Project readers in the lab
+
+With `project-reader` enabled, a grant names one client certificate,
+a nonempty project and its exact revision, member names and Cell IDs.
+The approval lasts at most 15 minutes. The HTTPS client preserves the
+original response bytes so duplicate fields, oversized replies and
+partial responses can be refused before displaying any assignments.
+See the [signed test](https://github.com/bitop-cells/cells-web#verify-project-specific-credentials).
+
 ## Synthetic check contract in the lab
 
 The optional `secrets` feature defines a single workload,

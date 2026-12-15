@@ -1,5 +1,7 @@
 //! A named grouping of confirmed compute assignments. Membership grants no access.
 pub mod network;
+#[cfg(feature = "project-reader")]
+pub mod reader;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

@@ -98,7 +98,11 @@ impl Remote {
         });
         Ok(config)
     }
-    async fn request(&self, req: Request<Full<Bytes>>) -> Result<Result<Value, StatusCode>, Error> {
+    async fn request(
+        &self,
+        req: Request<Full<Bytes>>,
+        limit: usize,
+    ) -> Result<Result<(StatusCode, Bytes), StatusCode>, Error> {
         let dir = self.dir.clone();
         let credentials = self.credentials.clone();
         let config =
@@ -132,11 +136,12 @@ impl Remote {
             if !resp.status().is_success() {
                 return Ok::<_, Error>(Err(resp.status()));
             }
-            let bytes = Limited::new(resp.into_body(), 1 << 20)
+            let status = resp.status();
+            let bytes = Limited::new(resp.into_body(), limit)
                 .collect()
                 .await?
                 .to_bytes();
-            Ok(Ok(serde_json::from_slice(&bytes)?))
+            Ok(Ok((status, bytes)))
         };
         tokio::pin!(read);
         tokio::select! {biased; result=&mut read=>result, result=connection=>{result?;read.await}}
@@ -145,6 +150,34 @@ impl Remote {
 
 impl Remote {
     pub async fn send(&self, req: Request<Full<Bytes>>, seconds: u64) -> Result<Value, StatusCode> {
+        let (_, body) = self.exchange(req, seconds, 1 << 20).await?;
+        serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_GATEWAY)
+    }
+
+    /// Preserve duplicate fields and the original length for strict readers.
+    /// Only a complete HTTP 200 response is a usable representation.
+    #[cfg(feature = "project-reader")]
+    pub async fn get_exact(
+        &self,
+        req: Request<Full<Bytes>>,
+        seconds: u64,
+        limit: usize,
+    ) -> Result<Bytes, StatusCode> {
+        if req.method() != hyper::Method::GET || !(1..=1 << 20).contains(&limit) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        match self.exchange(req, seconds, limit).await? {
+            (StatusCode::OK, bytes) => Ok(bytes),
+            _ => Err(StatusCode::BAD_GATEWAY),
+        }
+    }
+
+    async fn exchange(
+        &self,
+        req: Request<Full<Bytes>>,
+        seconds: u64,
+        limit: usize,
+    ) -> Result<(StatusCode, Bytes), StatusCode> {
         // Writes are serialized by the caller.
         let _slot = if req.method() == hyper::Method::GET {
             Some(
@@ -156,7 +189,7 @@ impl Remote {
         } else {
             None
         };
-        timeout(Duration::from_secs(seconds), self.request(req))
+        timeout(Duration::from_secs(seconds), self.request(req, limit))
             .await
             .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
             .map_err(|_| StatusCode::BAD_GATEWAY)?

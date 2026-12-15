@@ -6,6 +6,7 @@ publish = false
 repository = "https://github.com/bitop-cells/cells-core"
 
 [features]
+project-reader = ["dep:serde_json"]
 secrets = ["dep:serde_json"]
 snapshots = ["dep:serde_json"]
 volumes = ["dep:serde_json"]
