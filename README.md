@@ -50,6 +50,15 @@ reservations and configured ceiling when it applies the change.
 
 Use an independent proof key for this experiment. Standard builds omit it.
 
+## Synthetic check contract in the lab
+
+The optional `secrets` feature defines a single workload,
+`verify-synthetic-v1`. An approval identifies its runner, the first boot
+of a specific Cell, its original lease and a deadline at least ten
+seconds before that lease ends. The linked member approves the check
+for at most 60 seconds. The request and receipt contain only metadata.
+See [the isolated test](https://github.com/bitop-cells/cells-web#verify-a-one-use-synthetic-check).
+
 ## Private service policy
 
 The [service module](src/service.rs) checks a directed grant for one HTTP

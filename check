@@ -8,6 +8,7 @@ cargo test --locked --quiet
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --quiet --features volumes volume::
 cargo test --locked --quiet --features snapshots snapshot::
+cargo test --locked --quiet --features secrets secret::
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked --quiet --all-features
 ./tests/link_rotation.sh

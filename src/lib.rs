@@ -10,6 +10,8 @@ pub mod link;
 pub mod member;
 pub mod preview;
 pub mod project;
+#[cfg(feature = "secrets")]
+pub mod secret;
 pub mod service;
 #[cfg(feature = "snapshots")]
 pub mod snapshot;
