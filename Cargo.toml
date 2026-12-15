@@ -6,6 +6,7 @@ publish = false
 repository = "https://github.com/bitop-cells/cells-core"
 
 [features]
+volumes = ["dep:serde_json"]
 policy = ["member"]
 lifecycle = ["member"]
 member = ["dep:aws-lc-rs", "dep:base64", "dep:serde_json", "dep:libc", "dep:zeroize"]

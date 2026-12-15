@@ -11,6 +11,8 @@ pub mod member;
 pub mod preview;
 pub mod project;
 pub mod service;
+#[cfg(feature = "volumes")]
+pub mod volume;
 pub use lease::{Cell, State};
 
 use serde::{Deserialize, Serialize};
