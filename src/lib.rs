@@ -14,6 +14,8 @@ pub mod link;
 pub mod member;
 pub mod preview;
 pub mod project;
+#[cfg(feature = "schedules")]
+pub mod schedule;
 #[cfg(feature = "secrets")]
 pub mod secret;
 pub mod service;

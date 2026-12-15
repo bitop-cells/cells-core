@@ -156,7 +156,12 @@ impl Remote {
 
     /// Preserve duplicate fields and the original length for strict readers.
     /// Only a complete HTTP 200 response is a usable representation.
-    #[cfg(any(feature = "project-reader", feature = "handoff", feature = "events"))]
+    #[cfg(any(
+        feature = "project-reader",
+        feature = "handoff",
+        feature = "events",
+        feature = "schedules"
+    ))]
     pub async fn get_exact(
         &self,
         req: Request<Full<Bytes>>,
@@ -173,7 +178,7 @@ impl Remote {
     }
 
     /// One POST only. Preserve raw bytes for closed, receipt-bound responses.
-    #[cfg(feature = "handoff")]
+    #[cfg(any(feature = "handoff", feature = "schedules"))]
     pub async fn send_exact(
         &self,
         req: Request<Full<Bytes>>,
