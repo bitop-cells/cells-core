@@ -15,6 +15,13 @@ pub struct Launch {
 pub fn label(s: &str) -> bool {
     valid_id(s) && s.len() <= 32 && s.starts_with(|c: char| c.is_ascii_lowercase())
 }
+
+/// Both stop paths use the same fixed Ubuntu readiness check. Only a
+/// numeric generation enters the command. No caller supplies shell text.
+pub fn quiesce_command(generation: u64) -> String {
+    format!("set -- {generation}\n{}", include_str!("quiesce.sh"))
+}
+
 pub const OVERHEAD_MIB: u32 = 256;
 pub const POOL: Resources = Resources {
     vcpu: 2,

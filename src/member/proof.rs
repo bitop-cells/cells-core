@@ -6,7 +6,7 @@ use std::{io, path::Path};
 
 const DOMAIN: &[u8] = b"bitop-cells/member-access/v1\0";
 
-pub struct PortalKey(hmac::Key);
+pub struct PortalKey(pub(super) hmac::Key);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

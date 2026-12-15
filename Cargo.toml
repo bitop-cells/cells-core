@@ -6,6 +6,7 @@ publish = false
 repository = "https://github.com/bitop-cells/cells-core"
 
 [features]
+lifecycle = ["member"]
 member = ["dep:aws-lc-rs", "dep:base64", "dep:serde_json", "dep:libc", "dep:zeroize"]
 api-client = ["link", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tokio-rustls"]
 schema = ["dep:schemars"]

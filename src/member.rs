@@ -5,6 +5,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+#[cfg(feature = "lifecycle")]
+pub mod lifecycle;
 mod proof;
 pub use proof::{Claim, PortalKey};
 #[cfg(test)]
