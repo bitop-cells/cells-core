@@ -4,9 +4,13 @@
 pub mod alerts;
 #[cfg(feature = "api-client")]
 pub mod api_client;
+#[cfg(feature = "catalog")]
+pub mod catalog;
 pub mod compute;
 #[cfg(feature = "containers")]
 pub mod container;
+#[cfg(feature = "control-plane")]
+pub mod control_plane;
 #[cfg(feature = "events")]
 pub mod events;
 #[cfg(feature = "gpu-eval")]
@@ -16,8 +20,14 @@ pub mod handoff;
 mod lease;
 #[cfg(feature = "link")]
 pub mod link;
+#[cfg(feature = "long-services")]
+pub mod long_services;
 #[cfg(feature = "member")]
 pub mod member;
+#[cfg(feature = "mesh-storage")]
+pub mod mesh_storage;
+#[cfg(feature = "net-plane")]
+pub mod net_plane;
 pub mod preview;
 pub mod project;
 #[cfg(feature = "renewal")]
@@ -27,8 +37,12 @@ pub mod schedule;
 #[cfg(feature = "secrets")]
 pub mod secret;
 pub mod service;
+#[cfg(feature = "service-stacks")]
+pub mod service_stacks;
 #[cfg(feature = "snapshots")]
 pub mod snapshot;
+#[cfg(feature = "storage-catalog")]
+pub mod storage_catalog;
 #[cfg(feature = "suspend")]
 pub mod suspend;
 #[cfg(feature = "volumes")]

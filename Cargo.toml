@@ -7,6 +7,13 @@ repository = "https://github.com/bitop-cells/cells-core"
 
 [features]
 alerts = ["dep:serde_json"]
+catalog = ["dep:serde_json"]
+control-plane = ["dep:serde_json"]
+long-services = ["dep:serde_json"]
+mesh-storage = ["dep:serde_json"]
+net-plane = ["dep:serde_json"]
+service-stacks = ["dep:serde_json"]
+storage-catalog = ["dep:serde_json"]
 containers = ["dep:serde_json"]
 gpu-eval = ["dep:serde_json"]
 renewal = ["dep:serde_json"]
