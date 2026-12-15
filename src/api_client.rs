@@ -98,11 +98,11 @@ impl Remote {
         });
         Ok(config)
     }
-    async fn request(
+    async fn request_raw(
         &self,
         req: Request<Full<Bytes>>,
         limit: usize,
-    ) -> Result<Result<(StatusCode, Bytes), StatusCode>, Error> {
+    ) -> Result<(StatusCode, Bytes), Error> {
         let dir = self.dir.clone();
         let credentials = self.credentials.clone();
         let config =
@@ -133,18 +133,31 @@ impl Remote {
         let (mut sender, connection) = http1::handshake(TokioIo::new(tls)).await?;
         let read = async {
             let resp = sender.send_request(req).await?;
-            if !resp.status().is_success() {
-                return Ok::<_, Error>(Err(resp.status()));
-            }
             let status = resp.status();
-            let bytes = Limited::new(resp.into_body(), limit)
+            let cap = if status.is_success() {
+                limit
+            } else {
+                limit.min(64 * 1024)
+            };
+            let bytes = Limited::new(resp.into_body(), cap)
                 .collect()
                 .await?
                 .to_bytes();
-            Ok(Ok((status, bytes)))
+            Ok::<_, Error>((status, bytes))
         };
         tokio::pin!(read);
         tokio::select! {biased; result=&mut read=>result, result=connection=>{result?;read.await}}
+    }
+    async fn request(
+        &self,
+        req: Request<Full<Bytes>>,
+        limit: usize,
+    ) -> Result<Result<(StatusCode, Bytes), StatusCode>, Error> {
+        let (status, bytes) = self.request_raw(req, limit).await?;
+        if !status.is_success() {
+            return Ok(Err(status));
+        }
+        Ok(Ok((status, bytes)))
     }
 }
 
@@ -152,6 +165,39 @@ impl Remote {
     pub async fn send(&self, req: Request<Full<Bytes>>, seconds: u64) -> Result<Value, StatusCode> {
         let (_, body) = self.exchange(req, seconds, 1 << 20).await?;
         serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_GATEWAY)
+    }
+
+    /// Send a request and return both status and parsed JSON body, preserving
+    /// structured `{"error": ...}` payloads on 4xx/5xx controller responses.
+    pub async fn send_json_response(
+        &self,
+        req: Request<Full<Bytes>>,
+        seconds: u64,
+    ) -> Result<(StatusCode, Value), StatusCode> {
+        let _slot = if req.method() == hyper::Method::GET {
+            Some(
+                timeout(Duration::from_secs(2), self.slots.acquire())
+                    .await
+                    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
+            )
+        } else {
+            None
+        };
+        let (status, body) = timeout(Duration::from_secs(seconds), self.request_raw(req, 1 << 20))
+            .await
+            .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+            .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        if status.is_success() {
+            let value = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_GATEWAY)?;
+            return Ok((status, value));
+        }
+        let value = serde_json::from_slice(&body).unwrap_or_else(|_| {
+            serde_json::json!({
+                "error": status.canonical_reason().unwrap_or("request failed")
+            })
+        });
+        Ok((status, value))
     }
 
     /// Preserve duplicate fields and the original length for strict readers.
