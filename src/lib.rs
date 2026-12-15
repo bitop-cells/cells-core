@@ -1,10 +1,16 @@
 //! Pure placement logic. A plan grants no authority and reserves no resources.
 
+#[cfg(feature = "alerts")]
+pub mod alerts;
 #[cfg(feature = "api-client")]
 pub mod api_client;
 pub mod compute;
+#[cfg(feature = "containers")]
+pub mod container;
 #[cfg(feature = "events")]
 pub mod events;
+#[cfg(feature = "gpu-eval")]
+pub mod gpu;
 #[cfg(feature = "handoff")]
 pub mod handoff;
 mod lease;
@@ -14,6 +20,8 @@ pub mod link;
 pub mod member;
 pub mod preview;
 pub mod project;
+#[cfg(feature = "renewal")]
+pub mod renewal;
 #[cfg(feature = "schedules")]
 pub mod schedule;
 #[cfg(feature = "secrets")]
@@ -21,6 +29,8 @@ pub mod secret;
 pub mod service;
 #[cfg(feature = "snapshots")]
 pub mod snapshot;
+#[cfg(feature = "suspend")]
+pub mod suspend;
 #[cfg(feature = "volumes")]
 pub mod volume;
 pub use lease::{Cell, State};
@@ -28,6 +38,7 @@ pub use lease::{Cell, State};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Isolation {
@@ -35,6 +46,7 @@ pub enum Isolation {
     Microvm,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Resources {

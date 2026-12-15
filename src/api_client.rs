@@ -160,7 +160,9 @@ impl Remote {
         feature = "project-reader",
         feature = "handoff",
         feature = "events",
-        feature = "schedules"
+        feature = "schedules",
+        feature = "renewal",
+        feature = "suspend"
     ))]
     pub async fn get_exact(
         &self,
@@ -178,7 +180,12 @@ impl Remote {
     }
 
     /// One POST only. Preserve raw bytes for closed, receipt-bound responses.
-    #[cfg(any(feature = "handoff", feature = "schedules"))]
+    #[cfg(any(
+        feature = "handoff",
+        feature = "schedules",
+        feature = "renewal",
+        feature = "suspend"
+    ))]
     pub async fn send_exact(
         &self,
         req: Request<Full<Bytes>>,

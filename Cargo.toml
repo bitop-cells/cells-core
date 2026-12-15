@@ -6,6 +6,11 @@ publish = false
 repository = "https://github.com/bitop-cells/cells-core"
 
 [features]
+alerts = ["dep:serde_json"]
+containers = ["dep:serde_json"]
+gpu-eval = ["dep:serde_json"]
+renewal = ["dep:serde_json"]
+suspend = ["dep:serde_json"]
 schedules = ["dep:serde_json"]
 events = ["dep:serde_json"]
 handoff = ["dep:serde_json"]
