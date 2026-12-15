@@ -38,6 +38,18 @@ authenticates the member over TLS. Keep the proof key outside served
 content and do not log messages or results. The standard pilot omits this
 feature.
 
+## Runner administration contract in the lab
+
+The optional `policy` feature shares the [runner policy contract](src/member/policy.rs)
+between the portal and controller. Each request binds a verified manager,
+login and fresh request ID to a five-second proof. An update includes the
+runner row the administrator reviewed. Its acknowledgement must include the
+same runner with the new settings and a matching audit event at the latest
+revision. The controller still checks the administrator list, current
+reservations and configured ceiling when it applies the change.
+
+Use an independent proof key for this experiment. Standard builds omit it.
+
 ## Private service policy
 
 The [service module](src/service.rs) checks a directed grant for one HTTP

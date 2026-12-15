@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 
 #[cfg(feature = "lifecycle")]
 pub mod lifecycle;
+#[cfg(feature = "policy")]
+pub mod policy;
 mod proof;
 pub use proof::{Claim, PortalKey};
 #[cfg(test)]
